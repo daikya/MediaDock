@@ -19,9 +19,8 @@ from urllib.parse import parse_qs, urlparse
 
 
 def is_youtube_playlist_url(url: str) -> bool:
-    """YouTubeのプレイリストURLかどうかを判定する。"""
+    """通常のYouTubeプレイリストURLかどうかを判定する。"""
     parsed = urlparse(url)
-
     hostname = (parsed.hostname or "").lower()
 
     if hostname not in (
@@ -29,16 +28,67 @@ def is_youtube_playlist_url(url: str) -> bool:
         "www.youtube.com",
         "m.youtube.com",
         "music.youtube.com",
+        "youtu.be",
     ):
         return False
 
     query = parse_qs(parsed.query)
-    playlist_ids = query.get("list", [])
 
-    if not any(playlist_id.strip() for playlist_id in playlist_ids):
+    playlist_ids = [
+        playlist_id.strip()
+        for playlist_id in query.get("list", [])
+        if playlist_id.strip()
+    ]
+
+    if not playlist_ids:
         return False
 
+    # YouTubeが自動生成するMixは通常のプレイリストとして扱わない。
+    if any(
+        playlist_id.startswith("RD")
+        for playlist_id in playlist_ids
+    ):
+        return False
+
+    # 短縮URLに付加された通常のプレイリストにも対応する。
+    if hostname == "youtu.be":
+        return bool(parsed.path.strip("/"))
+
     return parsed.path in ("/playlist", "/watch")
+
+
+def is_youtube_mix_only_url(url: str) -> bool:
+    """動画IDを含まないYouTube Mix専用URLかどうかを判定する。"""
+    parsed = urlparse(url)
+    hostname = (parsed.hostname or "").lower()
+
+    if hostname not in (
+        "youtube.com",
+        "www.youtube.com",
+        "m.youtube.com",
+        "music.youtube.com",
+        "youtu.be",
+    ):
+        return False
+
+    query = parse_qs(parsed.query)
+
+    if not any(
+        playlist_id.strip().startswith("RD")
+        for playlist_id in query.get("list", [])
+    ):
+        return False
+
+    if hostname == "youtu.be":
+        return not bool(parsed.path.strip("/"))
+
+    if parsed.path == "/watch":
+        return not any(
+            video_id.strip()
+            for video_id in query.get("v", [])
+        )
+
+    return True
 
 
 def get_application_directory() -> Path:
@@ -705,6 +755,7 @@ class MediaDockGUI:
 
             if is_youtube:
                 command.extend([
+                    "--no-playlist",
                     "--no-js-runtimes",
                     "--js-runtimes",
                     f"deno:{deno_path}",
@@ -925,6 +976,13 @@ class MediaDockGUI:
             self.status_label.config(text="動画URLを入力してください。")
             return
 
+        if is_youtube_mix_only_url(video_url):
+            self.status_label.config(
+                text="YouTube Mix専用URLには対応していません。"
+                    "個別の動画URLを入力してください。"
+            )
+            return
+
         self.fetch_button.config(state="disabled")
         self.download_button.config(state="disabled")
         self.fetched_video_url = None
@@ -1084,6 +1142,7 @@ class MediaDockGUI:
 
             command.extend(
                 [
+                    "--no-playlist",
                     "--no-js-runtimes",
                     "--js-runtimes",
                     f"deno:{deno_path}",
@@ -1702,9 +1761,9 @@ class MediaDockGUI:
                     (False, f"deno.exeが見つかりません。\n{deno_path}")
                 )
                 return
-
             base_command.extend(
                 [
+                    "--no-playlist",
                     "--no-js-runtimes",
                     "--js-runtimes",
                     f"deno:{deno_path}",
